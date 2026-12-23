@@ -1,5 +1,5 @@
 name: orquehelx
-version: 0.3.0
+version: 0.3.1
 description: "Subagents across subscriptions: the model delegates each subagent by route to the provider you choose (Claude, Codex, Antigravity or any provider Hermes knows), each on its own quota, with no automatic provider switch."
 author: TicoraX
 license: MIT
