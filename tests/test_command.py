@@ -1,5 +1,6 @@
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -17,6 +18,7 @@ RESET = datetime(2026, 9, 26, 5, 59, tzinfo=timezone.utc)
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
     monkeypatch.setattr(quota, "_seen", {})
+    monkeypatch.setitem(quota.METERS, "claude-subscription", lambda: [])
 
 
 def test_routes_lists_name_provider_and_model():
@@ -91,3 +93,20 @@ def test_percentage_never_rounds_up_to_exhausted(monkeypatch, used, text):
     monkeypatch.setitem(quota.METERS, "claude-subscription", lambda: [("Current session", used, None)])
     assert f"Current session: {text}" in command.run(ROUTES, "quota")
 
+
+
+def test_the_suite_is_cut_off_from_the_real_account(no_real_account):
+    from agent import account_usage
+
+    assert account_usage.fetch_account_usage.__name__ == "real_meter_guard"
+    assert Path.home() == no_real_account
+
+
+def test_quota_follows_a_provider_alias(monkeypatch):
+    # Hermes records and meters "codex" as "openai-codex".
+    routes = load({"codex": {"provider": "codex", "model": "gpt-5.5"}})
+    monkeypatch.setitem(quota.METERS, "openai-codex", lambda: [("Current session", 100.0, None)])
+    quota.on_error(provider="openai-codex", status_code=429, error={"message": "usage limit reached"})
+    out = command.run(routes, "quota")
+    assert "codex: out of quota since" in out
+    assert "Current session: 100 %" in out
