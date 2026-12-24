@@ -66,6 +66,35 @@ def _out_of_quota(routes: dict[str, Route], route: Route, ex: quota.Exhaustion, 
                  instruction=f"Route {route.name} is out of quota ({when}). {POLICIES[policy]}")
 
 
+def _depth_error(parent) -> str | None:
+    """delegate_task's depth limit, which the public lifecycle does not apply: agents at depth 0..N-1 may
+    spawn, N = delegation.max_spawn_depth (1 if orchestrators are off). Hermes' spawn pause has no public
+    reader, so it is not covered here."""
+    if parent is None:
+        return None  # the launch itself reports that there is no parent
+    # No public accessor for an agent's depth; every Hermes agent sets it, 0 for the top one.
+    depth = getattr(parent, "_delegate_depth", None)
+    if not isinstance(depth, int):
+        return "cannot read this agent's delegation depth (unsupported Hermes version): nothing was launched"
+    if depth == 0:
+        return None
+    from hermes_cli.config import load_config_readonly
+    cfg = load_config_readonly().get("delegation") or {}
+    try:
+        limit = max(1, int(cfg.get("max_spawn_depth", 1)))
+    except (TypeError, ValueError):
+        limit = 1
+    orchestrators = cfg.get("orchestrator_enabled", True)
+    if isinstance(orchestrators, str):
+        orchestrators = orchestrators.strip().lower() in {"true", "1", "yes", "on"}
+    if orchestrators is False:
+        limit = 1
+    if depth < limit:
+        return None
+    return (f"delegation depth limit reached (depth={depth}, limit={limit}; delegation.max_spawn_depth and "
+            "orchestrator_enabled): do the task yourself")
+
+
 def handle(lifecycle, routes: dict[str, Route], args: dict, policy: str = "ask") -> str:
     # Arguments come from the model: any type is possible and nothing may break the handler.
     if not routes:
@@ -84,6 +113,8 @@ def handle(lifecycle, routes: dict[str, Route], args: dict, policy: str = "ask")
         # After out_of_quota, switching routes needs the user's approval; their answer opens a new turn.
         return _json(error="a route ran out of quota in this turn and the policy requires the user to approve "
                            "the next step: ask them and wait for their answer before delegating again")
+    if error := _depth_error(parent):
+        return _json(error=error)
     context = args.get("context")
     context = context.strip() or None if isinstance(context, str) else None
     start = time.time()
@@ -96,7 +127,8 @@ def handle(lifecycle, routes: dict[str, Route], args: dict, policy: str = "ask")
     result = lifecycle.result(child)
     if result.terminal_state == SubagentState.SUCCEEDED:
         return _json(status="completed", route=route.name, summary=result.summary)
-    ex = quota.lookup(route.provider, since=start)
+    # The error hook records the child's resolved provider, which differs from an alias in the route.
+    ex = quota.lookup(getattr(child, "provider", None) or route.provider, since=start)
     if ex is None:
         return _json(status=str(result.terminal_state.value).lower(), route=route.name,
                      error=result.error_message, summary=result.summary)

@@ -7,7 +7,7 @@ Hermes' `delegate_task` sends every child to the one target set in `config.yaml`
 a route on each call, and the child runs on that provider. When a subscription runs out of quota, the parent is
 told so plainly and you decide what happens next: OrqueHelx never switches providers on its own.
 
-**Status:** v0.3.0, small on purpose and in maintenance mode (see [Scope](#scope)). Español: [más abajo](#en-español).
+**Status:** v0.3.1, small on purpose and in maintenance mode (see [Scope](#scope)). Español: [más abajo](#en-español).
 
 ## Requirements
 

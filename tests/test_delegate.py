@@ -41,7 +41,7 @@ class FakeLifecycle:
 @pytest.fixture
 def parent(monkeypatch):
     """The parent agent Hermes binds for the turn (agent.subagent_lifecycle.get_active_subagent_parent)."""
-    agent = SimpleNamespace(_current_turn_id="turn-1")
+    agent = SimpleNamespace(_current_turn_id="turn-1", _delegate_depth=0)
     monkeypatch.setattr("agent.subagent_lifecycle.get_active_subagent_parent", lambda: agent)
     return agent
 
@@ -239,3 +239,38 @@ def test_the_plugin_imports_only_public_hermes_modules():
     # Catalog rule 9: `hermes plugins validate` warns on every import of an undocumented core module.
     from hermes_cli.plugin_validate_private_imports import private_import_findings
     assert private_import_findings(ROOT) == []
+
+
+@pytest.mark.parametrize("depth, delegation, launched", [
+    (0, "", True),
+    (1, "", False),
+    (1, "delegation: {max_spawn_depth: 2}", True),
+    (2, "delegation: {max_spawn_depth: 2}", False),
+    (1, "delegation: {max_spawn_depth: 2, orchestrator_enabled: false}", False),
+    (None, "", False),
+])
+def test_a_subagent_delegates_only_within_the_depth_limit(parent, hermes_home, depth, delegation, launched):
+    hermes_home.mkdir()
+    (hermes_home / "config.yaml").write_text(delegation, encoding="utf-8")
+    parent._delegate_depth = depth
+    life = FakeLifecycle()
+    out = json.loads(delegate.handle(life, ROUTES, {"route": "claude", "goal": "x"}))
+    assert len(life.requests) == int(launched)
+    assert launched or "depth" in out["error"]
+
+
+def test_quota_is_looked_up_under_the_provider_the_child_ran_on(parent):
+    # A route may name an alias; Hermes resolves it and reports the child's errors under the real name.
+    class AliasLifecycle(FakeLifecycle):
+        def launch(self, request):
+            handle = super().launch(request)
+            handle.provider = "anthropic"
+            return handle
+
+        def wait(self, handle, timeout_seconds=None):
+            quota.on_error(provider="anthropic", status_code=429, error={"message": "usage limit reached"})
+
+    routes = load({"claude": {"provider": "claude", "model": "claude-haiku-4-5"}})
+    life = AliasLifecycle(state=SubagentState.FAILED)
+    out = json.loads(delegate.handle(life, routes, {"route": "claude", "goal": "x"}))
+    assert out["status"] == "out_of_quota"

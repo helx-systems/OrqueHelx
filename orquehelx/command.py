@@ -23,9 +23,16 @@ def _routes(routes: dict[str, Route]) -> str:
     return "\n".join(f"{r.name}: {r.provider} ({r.model})" for r in routes.values())
 
 
-def _quota_of(route: Route, windows: list | None, error: Exception | None) -> list[str]:
+def _canonical(provider: str) -> str:
+    """The name Hermes records errors and meters usage under: ``claude`` is ``anthropic``."""
+    from providers import get_provider_profile
+    profile = get_provider_profile(provider)
+    return profile.name if profile else provider
+
+
+def _quota_of(route: Route, provider: str, windows: list | None, error: Exception | None) -> list[str]:
     lines = []
-    ex = quota.lookup(route.provider, since=time.time() - 24 * 3600)
+    ex = quota.lookup(provider, since=time.time() - 24 * 3600)
     if ex is not None and (ex.reset_at is None or ex.reset_at > datetime.now(timezone.utc)):
         reset = _time(ex.reset_at) if ex.reset_at else "unknown"
         lines.append(f"{route.name}: out of quota since {time.strftime('%H:%M', time.localtime(ex.seen))}"
@@ -52,6 +59,8 @@ def run(routes: dict[str, Route], arguments: str) -> str:
         return _routes(routes)
     if sub == "quota":
         # One measurement per provider: several routes can share the same subscription.
-        measured = {p: quota.measure_safe(p) for p in dict.fromkeys(r.provider for r in routes.values())}
-        return "\n".join(line for route in routes.values() for line in _quota_of(route, *measured[route.provider]))
+        providers = {r.name: _canonical(r.provider) for r in routes.values()}
+        measured = {p: quota.measure_safe(p) for p in dict.fromkeys(providers.values())}
+        return "\n".join(line for name, route in routes.items()
+                         for line in _quota_of(route, providers[name], *measured[providers[name]]))
     return USAGE
